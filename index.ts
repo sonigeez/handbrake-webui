@@ -801,23 +801,51 @@ const HTML = `<!DOCTYPE html>
     form.append("file", selectedFile);
     form.append("preset", presetSelect.value);
 
-    try {
-      const res = await fetch("/api/upload", { method: "POST", body: form });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Upload failed");
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload");
+
+    xhr.upload.addEventListener("progress", (e) => {
+      if (e.lengthComputable) {
+        const pct = (e.loaded / e.total * 100).toFixed(1);
+        progressBar.style.width = pct + "%";
+        progressPct.innerHTML = pct + '<span class="pct-symbol">%</span>';
+        const loadedMB = (e.loaded / 1024 / 1024).toFixed(1);
+        const totalMB = (e.total / 1024 / 1024).toFixed(1);
+        progressEta.textContent = loadedMB + " / " + totalMB + " MB";
+        statusEl.textContent = "Uploading file...";
       }
-      const { id } = await res.json();
+    });
+
+    xhr.onload = () => {
+      if (xhr.status !== 200) {
+        try {
+          const err = JSON.parse(xhr.responseText);
+          statusEl.textContent = err.error || "Upload failed";
+        } catch { statusEl.textContent = "Upload failed"; }
+        statusEl.className = "status-msg error";
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "Encode";
+        progressSection.classList.remove("encoding");
+        return;
+      }
+      const { id } = JSON.parse(xhr.responseText);
       uploadBtn.textContent = "Encoding...";
       statusEl.textContent = "Encoding in progress";
+      progressBar.style.width = "0%";
+      progressPct.innerHTML = '0<span class="pct-symbol">%</span>';
+      progressEta.textContent = "";
       pollStatus(id);
-    } catch (e) {
-      statusEl.textContent = e.message;
+    };
+
+    xhr.onerror = () => {
+      statusEl.textContent = "Upload failed — network error";
       statusEl.className = "status-msg error";
       uploadBtn.disabled = false;
       uploadBtn.textContent = "Encode";
       progressSection.classList.remove("encoding");
-    }
+    };
+
+    xhr.send(form);
   });
 
   function pollStatus(id) {
@@ -891,6 +919,7 @@ const HTML = `<!DOCTYPE html>
 
 const server = Bun.serve({
   port: 9550,
+  maxRequestBodySize: 50 * 1024 * 1024 * 1024, // 50 GB
   async fetch(req) {
     const url = new URL(req.url);
     const path = url.pathname;
